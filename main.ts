@@ -342,12 +342,22 @@ const MIN_DEPTH = 14;        // nothing shorter can beat par on these cubes
 const MAX_DEPTH = 22;        // house baseline answers at most 22
 const PHASE1_MAX = 12;       // published diameter of the phase-1 quotient
 const NODE_CAP_FIRST = 4000000;   // nodes to find a first solution (<= 22)
-const NODE_CAP_IMPROVE = 1500000;  // nodes per attempt to shorten the best
+const NODE_CAP_IMPROVE_HIGH = 10000000; // nodes per attempt to shorten the
+// best when the target is >= 20: a 20-move solution is usually found
+// within this (practice set: 5.3M-8.5M), while the 1.5M cap of v2 aborted
+// just short of it and left the cube at 21.
+const NODE_CAP_IMPROVE_LOW = 1000000; // nodes per attempt below 20: the
+// trees there are huge, but a find that comes at all is usually cheap
+// (practice set: 0.01M-1.0M); a bigger cap mostly pays for proving
+// optimality, which earns no points.
 const NODE_CAP_FALLBACK = 2000000;
-const GLOBAL_NODE_BUDGET = 35000000; // nodes for the whole run (all 10 cubes):
-// the 60 s wall is budgeted by work, never by the clock. Each cube's search
-// keeps a reserve of 2,000,000 nodes per cube still to come, so a hard
-// scored set can never starve a later cube of its first solution.
+const GLOBAL_NODE_BUDGET = 62000000; // nodes for the whole run (all 10 cubes):
+// the 60 s wall is budgeted by work, never by the clock. The practice set
+// spends ~61M this way (about 33 s on one local core, ~45 s at 1.5M
+// nodes/s); the budget, not the clock, is what keeps the run inside the
+// wall. Each cube's first solution keeps a reserve of 2,000,000 nodes per
+// cube still to come, so a hard scored set can never starve a later cube
+// of its first solution.
 let globalSpent = 0;
 const PHASE2_CAP = 100000;   // nodes per single phase-2 attempt; beyond this
 // the phase-1 search moves on to another phase-1 solution instead of
@@ -516,29 +526,18 @@ function searchTotal(start, total, cap, reserve) {
   return null;
 }
 
-// Solve one cube. First find any solution of at most 22 moves (the cheap,
-// baseline-like search), then spend the remaining budget trying to shorten
-// it one depth at a time. Descending beats ascending here: finding a
-// solution at a depth is cheap, proving none exists is dear, and descending
-// pays for only one failed proof — the depth just below the best found.
+// First solution for one cube: any solution of at most 22 moves (the cheap,
+// baseline-like search), with the 24/26 fallbacks if the first search runs
+// out of budget. Shortening happens later, in the improvement rounds in
+// the entry point, so that a hard early cube can never starve a later cube
+// of its first solution — or of its own cheap improvement round.
 // `reserve` nodes are held back for cubes still to come.
-function solveOne(facelets, reserve) {
+function solveFirst(facelets, reserve) {
   const start = faceletsToCubie(facelets);
   if (start === null) throw new Error('cube.txt names no cube');
   let best = searchTotal(start, MAX_DEPTH, NODE_CAP_FIRST, reserve);
   if (best === null) best = searchTotal(start, 24, NODE_CAP_FALLBACK, reserve);
   if (best === null) best = searchTotal(start, 26, NODE_CAP_FALLBACK, reserve);
-  if (best === null) return null;
-  let target = best.length - 1;
-  while (target >= MIN_DEPTH) {
-    const sol = searchTotal(start, target, NODE_CAP_IMPROVE, reserve);
-    if (sol !== null) {
-      best = sol;
-      target = best.length - 1;
-      continue;
-    }
-    break; // completed without finding (optimal at this depth), or budget spent
-  }
   return best;
 }
 
@@ -553,11 +552,33 @@ const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 buildMoveTables();
 buildPruningTables();
 const ids = readdirSync(I).sort();
-ids.forEach((id, idx) => {
+// Phase 1: a first solution for every cube, before any improvement
+// spending.
+const cubes = ids.map((id, idx) => {
   const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
   const reserve = 2000000 * (ids.length - idx - 1);
-  const moves = solveOne(facelets, reserve);
-  const text = (moves ?? []).map((m) => MOVE_NAMES[m]).join(' ') + '\n';
-  mkdirSync(join(O, id), { recursive: true });
-  writeFileSync(join(O, id, 'solution.txt'), text);
+  return { id, facelets, best: solveFirst(facelets, reserve) };
 });
+// Phase 2: improvement rounds, cheapest targets first. Round T tries
+// target T for every cube whose best is exactly T+1; a cube that fails
+// a round is never tried at a lower target (a shorter solution would
+// have to pass through the failed one), and a cube that finds shorter
+// than T skips straight to the round for its new best. Descending beats
+// ascending here: finding a solution at a depth is cheap, proving none
+// exists is dear, and the rounds pay for only one failed attempt per
+// cube per level — the level just below its best.
+for (let target = MAX_DEPTH - 1; target >= MIN_DEPTH; target--) {
+  const cap = target >= 20 ? NODE_CAP_IMPROVE_HIGH : NODE_CAP_IMPROVE_LOW;
+  for (const cube of cubes) {
+    if (cube.best === null || cube.best.length !== target + 1) continue;
+    const start = faceletsToCubie(cube.facelets);
+    if (start === null) continue;
+    const sol = searchTotal(start, target, cap, 0);
+    if (sol !== null) cube.best = sol;
+  }
+}
+for (const cube of cubes) {
+  const text = (cube.best ?? []).map((m) => MOVE_NAMES[m]).join(' ') + '\n';
+  mkdirSync(join(O, cube.id), { recursive: true });
+  writeFileSync(join(O, cube.id, 'solution.txt'), text);
+}

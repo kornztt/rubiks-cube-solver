@@ -23,9 +23,12 @@ built at start-up by breadth-first search (twist/flip, slice/flip and
 slice/twist pairs for phase 1; corner/slice and edge/slice pairs for
 phase 2). Phase 1 is searched by iterative deepening on its own depth, and
 moves are tried most-promising-first by their resulting heuristic, so short
-solutions are found quickly. The search first finds any solution of at most
-22 moves, then spends the remaining node budget trying to shorten it one
-depth at a time.
+solutions are found quickly. The search first finds a first solution of at
+most 22 moves for every cube, then runs improvement rounds, cheapest
+targets first: round T tries target T for every cube whose best is exactly
+T+1, with a big node cap for targets of 20 or more and a small cap below
+20 (a find below 20 is usually cheap when it comes at all, while a bigger
+cap there mostly pays for proving optimality, which earns no points).
 
 The search is fully deterministic: it counts nodes, never reads the clock,
 uses no randomness and no hash iteration order, so two runs on the same set
@@ -35,10 +38,10 @@ by the clock.
 
 ## Results (practice set)
 
-Practice score **641,840** against the house baseline's **564,967**
+Practice score **662,198** against the house baseline's **564,967**
 (two-phase 1.0.0), verified with the kit's own scorer; two runs produce
-byte-identical outputs. Solution lengths on the practice set: 16, 21, 21,
-21, 19, 20, 21, 19, 22, 20 moves. Two extra freshly drawn sets of 10 cubes
+byte-identical outputs. Solution lengths on the practice set: 16, 20, 20,
+21, 19, 20, 20, 19, 20, 20 moves. Two extra freshly drawn sets of 10 cubes
 each also solve 10/10 (mean 668 and 686 points). A grader simulation
 (running as user `nobody`, uid 65534, with a read-only bot directory)
 exits 0 with outputs identical to a local run.
